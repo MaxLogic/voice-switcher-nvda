@@ -21,16 +21,18 @@ After installation, the add-on will be available the next time NVDA starts.
 ## How To Use
 
 1. Press `NVDA+W` to open the Voice Switcher dialog.
-2. Select **Save current setting** to store the voice you are currently using.
+2. Select **Save current voice...** to store the voice you are currently using.
 3. Type a name for the preset and confirm.
 4. To use a preset later, open the dialog again, select the preset you want, and press `Enter` or choose **Load**.
 
-Keyboard shortcuts in the dialog:
+Keyboard shortcuts while the preset list has focus:
 
 - Press `Enter` or double-click a preset to load it.
 - Press `F2` to rename the selected preset.
 - Press `Delete` to remove the selected preset.
-- Press `Esc` or choose **Close** to close the dialog without changing anything.
+- Press `Esc` or choose **Close** to close the dialog.
+
+Use `Tab` and `Shift+Tab` to move to buttons. `Enter` activates the focused button. An empty manager starts on **Save current voice...**. Saving over an existing preset asks for confirmation.
 
 Button access keys:
 
@@ -52,7 +54,7 @@ Voice Switcher is intended for blind and low-vision NVDA users. The dialog is ke
 
 ## Compatibility
 
-This add-on is intended for NVDA `2024.1` and later.
+This release targets NVDA `2026.2`, with a minimum version of `2024.1`.
 
 ## Project
 

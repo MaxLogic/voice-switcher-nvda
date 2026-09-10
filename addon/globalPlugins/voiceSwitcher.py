@@ -399,7 +399,7 @@ class PresetManagerDialog(wx.Dialog):
 
 		buttonHelper = gui.guiHelper.ButtonHelper(orientation=wx.HORIZONTAL)
 		self.loadButton = buttonHelper.addButton(self, wx.NewIdRef(), _("&Load"))
-		self.saveButton = buttonHelper.addButton(self, wx.NewIdRef(), _("Save current &setting"))
+		self.saveButton = buttonHelper.addButton(self, wx.NewIdRef(), _("&Save current voice..."))
 		self.renameButton = buttonHelper.addButton(self, wx.NewIdRef(), _("&Rename"))
 		self.deleteButton = buttonHelper.addButton(self, wx.NewIdRef(), _("&Delete"))
 		self.closeButton = buttonHelper.addButton(self, wx.ID_CANCEL, _("&Close"))
@@ -457,7 +457,7 @@ class PresetManagerDialog(wx.Dialog):
 				self.listBox.SetSelection(index)
 			self.listBox.SetFocus()
 		else:
-			self.listBox.SetFocus()
+			self.saveButton.SetFocus()
 
 	def format_entry(self, name, preset):
 		voice_name = preset.get("voice_name") or _("Unknown voice")
@@ -485,6 +485,10 @@ class PresetManagerDialog(wx.Dialog):
 		event.Skip()
 
 	def onDialogCharHook(self, event):
+		# List shortcuts must not override Enter on Save, Rename or Close.
+		if wx.Window.FindFocus() is not self.listBox or event.HasAnyModifiers():
+			event.Skip()
+			return
 		key = event.GetKeyCode()
 		if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
 			self.onLoad(None, closeAfterLoad=True)
@@ -540,6 +544,11 @@ class PresetManagerDialog(wx.Dialog):
 			return
 
 		replacing_existing = name in self.store.presets
+		if replacing_existing and gui.messageBox(
+			_("Replace the saved voice settings in preset {name}?").format(name=name),
+			_("Replace voice preset"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION, self,
+		) != wx.YES:
+			return
 		previous_preset = deepcopy(self.store.presets.get(name)) if name in self.store.presets else None
 		preset["name"] = name
 		self.store.add(preset)
@@ -661,7 +670,17 @@ class GlobalPlugin(BaseGlobalPlugin):
 			initiallySelectedPresetName=preferred_name,
 			onPresetLoaded=self._rememberLoadedPreset,
 		)
-		gui.runScriptModalDialog(dialog)
+		if not hasattr(gui, "displayDialogAsModal"):
+			gui.runScriptModalDialog(dialog)
+			return
+
+		def show_dialog():
+			try:
+				gui.displayDialogAsModal(dialog)
+			finally:
+				dialog.Destroy()
+
+		wx.CallAfter(show_dialog)
 
 	def _rememberLoadedPreset(self, presetName):
 		self.lastLoadedPresetName = presetName

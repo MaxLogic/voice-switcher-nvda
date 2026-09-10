@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Respect focused-button keyboard actions and confirm preset replacement for NVDA 2026.2.
+
 ## 0.1.1
 
 - Tested with NVDA 2026.1 and updated add-on compatibility metadata.
