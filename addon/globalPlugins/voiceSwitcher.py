@@ -448,7 +448,7 @@ class PresetManagerDialog(wx.Dialog):
 
 		selected_index = 0
 		if select_name is not None:
-			for index, (name, _) in enumerate(self._entries):
+			for index, (name, _preset) in enumerate(self._entries):
 				if name == select_name:
 					selected_index = index
 					break
