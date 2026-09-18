@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from copy import deepcopy
 
 from logHandler import log
@@ -194,6 +195,7 @@ class PresetStore:
 			return
 		except Exception:
 			log.warning("Failed to read voice preset store", exc_info=True)
+			self._set_aside_unreadable_file()
 			return
 
 		presets = data.get("presets", {})
@@ -218,6 +220,16 @@ class PresetStore:
 				"rate": preset.get("rate"),
 			}
 		self.presets = valid_presets
+
+	def _set_aside_unreadable_file(self):
+		# The next save would otherwise replace the only copy of the user's presets.
+		kept_path = "%s.unreadable-%s" % (self.path, time.strftime("%Y%m%d-%H%M%S"))
+		try:
+			os.replace(self.path, kept_path)
+		except OSError:
+			log.warning("Failed to keep the unreadable voice preset store", exc_info=True)
+		else:
+			log.warning("Kept the unreadable voice preset store as %s", kept_path)
 
 	def save(self):
 		os.makedirs(os.path.dirname(self.path), exist_ok=True)
