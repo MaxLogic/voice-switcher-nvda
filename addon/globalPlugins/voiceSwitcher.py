@@ -542,7 +542,7 @@ class PresetManagerDialog(wx.Dialog):
 		dialog = wx.TextEntryDialog(
 			self,
 			_("Enter a name for this preset."),
-			_("Save current setting"),
+			_("Save current voice"),
 			value=default_name,
 		)
 		try:
