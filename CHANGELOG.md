@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- If the presets file cannot be read, it is kept next to the original with `.unreadable-` and the date in its name, instead of being overwritten by the next save.
+- Pressing NVDA+W while the preset dialog is open returns to that dialog instead of opening a second one.
+- The Save current voice dialog now has the same name as its button.
+
 ## 0.1.2
 
 - Respect focused-button keyboard actions and confirm preset replacement for NVDA 2026.2.
