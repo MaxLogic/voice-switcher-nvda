@@ -27,12 +27,78 @@ class _Dialog(object):
     def Destroy(self): self.shown = False
 
 
+class _SynthSection(object):
+    """Like NVDA's AggregatedSection for one synth: a view, not a dict."""
+
+    def __init__(self, values):
+        self.values = dict(values)
+        self._cache = {}
+
+    def dict(self):
+        return dict(self.values)
+
+
+class _SpeechSection(object):
+    """Like config.conf["speech"]: a synth section only accepts a dict."""
+
+    def __init__(self, synths):
+        self.synths = {name: _SynthSection(values) for name, values in synths.items()}
+
+    def __getitem__(self, name):
+        return self.synths[name]
+
+    def __contains__(self, name):
+        return name in self.synths
+
+    def isSet(self, name):
+        return name in self.synths
+
+    def __setitem__(self, name, value):
+        if not isinstance(value, dict):
+            raise ValueError("Value must be a section")
+        self.synths[name] = _SynthSection(value)
+
+
+class _Synth(object):
+    def __init__(self, name, voices, conf):
+        self.name = name
+        self.availableVoices = dict.fromkeys(voices, None)
+        self._conf = conf
+        self.voice = None
+
+    def loadSettings(self, onlyChanged=False):
+        self.voice = self._conf["speech"][self.name].values.get("voice")
+
+    def saveSettings(self):
+        pass
+
+
+class _Synths(object):
+    """NVDA's synth handler with a few installed synths and the voices each one has."""
+
+    def __init__(self, conf, installed, active):
+        self.conf = conf
+        self.installed = installed
+        self.active = None
+        self.setSynth(active)
+
+    def getSynth(self):
+        return self.active
+
+    def setSynth(self, name):
+        if name not in self.installed:
+            return False
+        self.active = _Synth(name, self.installed[name], self.conf)
+        self.active.loadSettings()
+        return True
+
+
 class _Focus(object):
     """Where the keyboard focus is: a control inside the dialog, or elsewhere."""
     window = None
 
 
-def load_plugin(config_dir):
+def load_plugin(config_dir, conf=None, synths=None):
     class _Base(object):
         def __init__(self, *args, **kwargs): pass
 
@@ -54,10 +120,10 @@ def load_plugin(config_dir):
     boundary = {
         "logHandler": types.SimpleNamespace(log=logging.getLogger("test")),
         "addonHandler": types.SimpleNamespace(initTranslation=lambda: None),
-        "config": types.SimpleNamespace(getUserDefaultConfigPath=lambda: config_dir),
+        "config": types.SimpleNamespace(getUserDefaultConfigPath=lambda: config_dir, conf=conf),
         "gui": types.SimpleNamespace(mainFrame=None, displayDialogAsModal=display),
         "scriptHandler": types.SimpleNamespace(script=lambda **kwargs: (lambda fn: fn)),
-        "synthDriverHandler": types.SimpleNamespace(getSynth=lambda: None),
+        "synthDriverHandler": synths or types.SimpleNamespace(getSynth=lambda: None),
         "ui": types.SimpleNamespace(message=lambda text: None),
         "wx": wx,
         "globalPluginHandler": types.SimpleNamespace(GlobalPlugin=_Base),
@@ -116,6 +182,48 @@ class VoiceSwitcherTests(unittest.TestCase):
     def test_the_gesture_leaves_focus_alone_inside_the_open_dialog(self):
         dialog = self.press_again_while_open(focus_inside=True)
         self.assertEqual((dialog.raised, dialog.list_focused), (0, 0), "focus moved inside the dialog")
+
+
+
+class _Conf(object):
+    def __init__(self, speech, base_profile):
+        self.speech = speech
+        self.profiles = [base_profile]
+
+    def __getitem__(self, key):
+        return {"speech": self.speech}[key]
+
+
+class ApplyPresetTests(unittest.TestCase):
+    AGNIESZKA = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\IVONA 2 Voice Agnieszka22"
+
+    def setUp(self):
+        translate = patch.object(builtins, "_", lambda text: text, create=True)
+        translate.start()
+        self.addCleanup(translate.stop)
+        xtts = {"voice": "Poon1", "rate": 50}
+        # NVDA's base profile only has a section for a synth once one of its settings was saved.
+        self.base_profile = {"speech": {"maxlogicXTTSv2": dict(xtts)}}
+        self.conf = _Conf(_SpeechSection({"maxlogicXTTSv2": xtts}), self.base_profile)
+        self.synths = _Synths(self.conf, {
+            "maxlogicXTTSv2": ["Poon1"],
+            "sapi5": ["Microsoft Zira"],
+            "sapi5_32": [self.AGNIESZKA],
+        }, active="maxlogicXTTSv2")
+        self.module, __, __, patcher = load_plugin(tempfile.gettempdir(), self.conf, self.synths)
+        self.addCleanup(patcher.stop)
+
+    def preset(self, voice):
+        return {"name": "Agnieszka", "synth": "sapi5", "settings": {"voice": voice, "rate": 80}}
+
+    def test_a_sapi5_preset_switches_to_a_synth_without_saved_settings(self):
+        self.assertTrue(self.module.apply_preset(self.preset(self.AGNIESZKA)))
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("sapi5_32", self.AGNIESZKA))
+
+    def test_a_preset_that_cannot_be_applied_restores_the_previous_voice(self):
+        self.assertFalse(self.module.apply_preset(self.preset("A voice no synth has")))
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
+        self.assertEqual(self.conf.speech["maxlogicXTTSv2"].dict(), {"voice": "Poon1", "rate": 50})
 
 
 if __name__ == "__main__":

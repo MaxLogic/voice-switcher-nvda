@@ -118,7 +118,11 @@ def _section_has_key(section, key):
 def _snapshot_section_value(section, key):
 	if not _section_has_key(section, key):
 		return None
-	return deepcopy(section[key])
+	value = section[key]
+	# A copy of NVDA's AggregatedSection is not a dict, and NVDA refuses to store it back.
+	if hasattr(value, "dict"):
+		return value.dict()
+	return deepcopy(value)
 
 
 def _restore_profile_section_value(section, key, snapshot):
@@ -128,6 +132,9 @@ def _restore_profile_section_value(section, key, snapshot):
 				del section[key]
 			except Exception:
 				pass
+		return
+	if not _section_has_key(section, key):
+		section[key] = deepcopy(snapshot)
 		return
 	section[key].clear()
 	section[key].update(deepcopy(snapshot))
@@ -277,7 +284,14 @@ def suggest_preset_name(preset):
 
 
 def _apply_settings_to_config(synth_name, settings):
-	profile_section = config.conf.profiles[0]["speech"][synth_name]
+	base_profile = config.conf.profiles[0]
+	if "speech" not in base_profile:
+		base_profile["speech"] = {}
+	profile_speech_section = base_profile["speech"]
+	# The base profile has a section for a synth only once settings for it were saved.
+	if synth_name not in profile_speech_section:
+		profile_speech_section[synth_name] = {}
+	profile_section = profile_speech_section[synth_name]
 	profile_section.clear()
 	profile_section.update(deepcopy(settings))
 	config.conf["speech"][synth_name] = deepcopy(settings)
