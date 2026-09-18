@@ -19,18 +19,28 @@ class _Dialog(object):
     def __init__(self, *args, **kwargs):
         self.shown = False
         self.raised = 0
+        self.list_focused = 0
 
     def IsShown(self): return self.shown
     def Raise(self): self.raised += 1
-    def SetFocus(self): pass
+    def focusPresetList(self): self.list_focused += 1
     def Destroy(self): self.shown = False
+
+
+class _Focus(object):
+    """Where the keyboard focus is: a control inside the dialog, or elsewhere."""
+    window = None
 
 
 def load_plugin(config_dir):
     class _Base(object):
         def __init__(self, *args, **kwargs): pass
 
-    wx = types.SimpleNamespace(Dialog=_Base, CallAfter=lambda fn, *args: fn(*args))
+    wx = types.SimpleNamespace(
+        Dialog=_Base, CallAfter=lambda fn, *args: fn(*args),
+        Window=types.SimpleNamespace(FindFocus=lambda: _Focus.window),
+        GetTopLevelParent=lambda window: getattr(window, "top", None),
+    )
     shown = []
     during_modal = []
 
@@ -85,13 +95,27 @@ class VoiceSwitcherTests(unittest.TestCase):
         with open(self.path, encoding="utf-8") as handle:
             self.assertIn("New", json.load(handle)["presets"])
 
-    def test_pressing_the_gesture_again_brings_back_the_open_dialog(self):
+    def press_again_while_open(self, focus_inside):
+        def press():
+            dialog = self.shown[0]
+            _Focus.window = types.SimpleNamespace(top=dialog if focus_inside else object())
+            self.plugin.script_showPresetManager(None)
+
         with patch.object(self.module, "PresetManagerDialog", _Dialog):
-            plugin = self.module.GlobalPlugin()
-            self.during_modal.append(lambda: plugin.script_showPresetManager(None))
-            plugin.script_showPresetManager(None)
+            self.plugin = self.module.GlobalPlugin()
+            self.during_modal.append(press)
+            self.plugin.script_showPresetManager(None)
+        self.addCleanup(setattr, _Focus, "window", None)
         self.assertEqual(len(self.shown), 1, "a second preset dialog opened on top of the first")
-        self.assertEqual(self.shown[0].raised, 1)
+        return self.shown[0]
+
+    def test_the_gesture_returns_focus_to_the_open_dialog(self):
+        dialog = self.press_again_while_open(focus_inside=False)
+        self.assertEqual((dialog.raised, dialog.list_focused), (1, 1))
+
+    def test_the_gesture_leaves_focus_alone_inside_the_open_dialog(self):
+        dialog = self.press_again_while_open(focus_inside=True)
+        self.assertEqual((dialog.raised, dialog.list_focused), (0, 0), "focus moved inside the dialog")
 
 
 if __name__ == "__main__":

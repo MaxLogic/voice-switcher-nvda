@@ -678,8 +678,10 @@ class GlobalPlugin(BaseGlobalPlugin):
 	def script_showPresetManager(self, gesture):
 		# NVDA runs this gesture inside the open dialog too. Return to that dialog instead of stacking another.
 		if self._dialog is not None and self._dialog.IsShown():
-			self._dialog.Raise()
-			self._dialog.SetFocus()
+			focused = wx.Window.FindFocus()
+			if focused is None or wx.GetTopLevelParent(focused) is not self._dialog:
+				self._dialog.Raise()
+				self._dialog.focusPresetList()
 			return
 		preferred_name = self.lastLoadedPresetName if self.lastLoadedPresetName in self.store.presets else None
 		dialog = PresetManagerDialog(
