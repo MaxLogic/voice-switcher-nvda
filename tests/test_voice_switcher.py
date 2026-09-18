@@ -85,6 +85,14 @@ class VoiceSwitcherTests(unittest.TestCase):
         with open(self.path, encoding="utf-8") as handle:
             self.assertIn("New", json.load(handle)["presets"])
 
+    def test_pressing_the_gesture_again_brings_back_the_open_dialog(self):
+        with patch.object(self.module, "PresetManagerDialog", _Dialog):
+            plugin = self.module.GlobalPlugin()
+            self.during_modal.append(lambda: plugin.script_showPresetManager(None))
+            plugin.script_showPresetManager(None)
+        self.assertEqual(len(self.shown), 1, "a second preset dialog opened on top of the first")
+        self.assertEqual(self.shown[0].raised, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -669,12 +669,18 @@ class GlobalPlugin(BaseGlobalPlugin):
 		self.store = PresetStore(PERSISTENCE_FILE)
 		self.store.load()
 		self.lastLoadedPresetName = None
+		self._dialog = None
 
 	@scriptHandler.script(
 		description=_("Opens the voice preset manager."),
 		gesture="kb:nvda+w",
 	)
 	def script_showPresetManager(self, gesture):
+		# NVDA runs this gesture inside the open dialog too. Return to that dialog instead of stacking another.
+		if self._dialog is not None and self._dialog.IsShown():
+			self._dialog.Raise()
+			self._dialog.SetFocus()
+			return
 		preferred_name = self.lastLoadedPresetName if self.lastLoadedPresetName in self.store.presets else None
 		dialog = PresetManagerDialog(
 			gui.mainFrame,
@@ -690,8 +696,10 @@ class GlobalPlugin(BaseGlobalPlugin):
 			try:
 				gui.displayDialogAsModal(dialog)
 			finally:
+				self._dialog = None
 				dialog.Destroy()
 
+		self._dialog = dialog
 		wx.CallAfter(show_dialog)
 
 	def _rememberLoadedPreset(self, presetName):
