@@ -25,12 +25,14 @@ After installation, the add-on will be available the next time NVDA starts.
 3. Type a name for the preset and confirm.
 4. To use a preset later, open the dialog again, select the preset you want, and press `Enter` or choose **Load**.
 
+Pressing `NVDA+W` while the dialog is open does not open a second one. If focus is in another window, the dialog comes to the front with the preset list focused. If focus is already in the dialog, it stays where it is.
+
 Keyboard shortcuts while the preset list has focus:
 
 - Press `Enter` or double-click a preset to load it.
 - Press `F2` to rename the selected preset.
 - Press `Delete` to remove the selected preset.
-- Press `Esc` or choose **Close** to close the dialog.
+- Press `Esc` or choose **Close** to close the dialog. While the list is filtered, the first `Esc` clears the filter instead.
 
 Use `Tab` and `Shift+Tab` to move to buttons. `Enter` activates the focused button. An empty manager starts on **Save current voice...**. Saving over an existing preset asks for confirmation.
 
@@ -65,6 +67,8 @@ In the filter field, press `Down Arrow` to move to the preset list, `Enter` to l
 - If you regularly switch between voices, give each preset a clear name that will be easy to recognize later.
 - The add-on remembers your presets between NVDA sessions.
 - If you change your mind while saving, renaming, or deleting, you can cancel the dialog before confirming.
+- A preset loads even for a synthesizer whose settings NVDA has never saved, for example when you switch from XTTS back to a SAPI 5 voice.
+- Presets are stored in `voice-switcher-presets.json` in your NVDA user configuration folder. If that file cannot be read, Voice Switcher renames it to `voice-switcher-presets.json.unreadable-` followed by the date and time, and starts with an empty list. Your old presets stay in the renamed file, so a later save does not overwrite them.
 
 ## Accessibility
 

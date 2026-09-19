@@ -36,12 +36,13 @@
 		<li>Type a name for the preset and confirm.</li>
 		<li>To use a preset later, open the dialog again, select the preset you want, and press <strong>Enter</strong> or choose <strong>Load</strong>.</li>
 	</ol>
+	<p>Pressing <strong>NVDA+W</strong> while the dialog is open does not open a second one. If focus is in another window, the dialog comes to the front with the preset list focused. If focus is already in the dialog, it stays where it is.</p>
 	<p>Keyboard shortcuts while the preset list has focus:</p>
 	<ul>
 		<li>Press <strong>Enter</strong> or double-click a preset to load it.</li>
 		<li>Press <strong>F2</strong> to rename the selected preset.</li>
 		<li>Press <strong>Delete</strong> to remove the selected preset.</li>
-		<li>Press <strong>Esc</strong> or choose <strong>Close</strong> to close the dialog.</li>
+		<li>Press <strong>Esc</strong> or choose <strong>Close</strong> to close the dialog. While the list is filtered, the first <strong>Esc</strong> clears the filter instead.</li>
 	</ul>
 
 	<p>Use Tab and Shift+Tab to move to buttons. Enter activates the focused button. An empty manager starts on Save current voice. Saving over an existing preset asks for confirmation.</p>
@@ -79,6 +80,8 @@
 		<li>If you regularly switch between voices, give each preset a clear name that will be easy to recognize later.</li>
 		<li>The add-on remembers your presets between NVDA sessions.</li>
 		<li>If you change your mind while saving, renaming, or deleting, you can cancel the dialog before confirming.</li>
+		<li>A preset loads even for a synthesizer whose settings NVDA has never saved, for example when you switch from XTTS back to a SAPI 5 voice.</li>
+		<li>Presets are stored in <code>voice-switcher-presets.json</code> in your NVDA user configuration folder. If that file cannot be read, Voice Switcher renames it to <code>voice-switcher-presets.json.unreadable-</code> followed by the date and time, and starts with an empty list. Your old presets stay in the renamed file, so a later save does not overwrite them.</li>
 	</ul>
 
 	<h2>Accessibility</h2>
