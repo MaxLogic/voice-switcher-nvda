@@ -128,7 +128,7 @@ def load_plugin(config_dir, conf=None, synths=None):
     wx = types.SimpleNamespace(
         Dialog=_Base, Accessible=_Base, CallAfter=lambda fn, *args: fn(*args),
         CallLater=_CallLater, NOT_FOUND=-1,
-        WXK_DOWN=317, WXK_RETURN=13, WXK_NUMPAD_ENTER=370, WXK_F1=340, WXK_F2=341, WXK_DELETE=127,
+        WXK_DOWN=317, WXK_RETURN=13, WXK_NUMPAD_ENTER=370, WXK_F1=340, WXK_ESCAPE=27, WXK_F2=341, WXK_DELETE=127,
         Window=types.SimpleNamespace(FindFocus=lambda: _Focus.window),
         GetTopLevelParent=lambda window: getattr(window, "top", None),
     )
@@ -475,10 +475,46 @@ class PresetFilterDialogTests(unittest.TestCase):
         self.assertEqual(self.visible(), ["News"])
         self.assertFalse(self.dialog._filterTimer.IsRunning())
 
-    def press_in_filter(self, key):
-        event = types.SimpleNamespace(HasAnyModifiers=lambda: False, GetKeyCode=lambda: key, Skip=lambda: None)
-        with patch.object(_Focus, "window", self.dialog.filterEdit):
+    def press_in_filter(self, key, focus=None):
+        skipped = []
+        event = types.SimpleNamespace(HasAnyModifiers=lambda: False, GetKeyCode=lambda: key, Skip=lambda: skipped.append(key))
+        with patch.object(_Focus, "window", focus or self.dialog.filterEdit):
             self.dialog.onDialogCharHook(event)
+        return bool(skipped)
+
+    def test_escape_clears_the_filter_instead_of_closing(self):
+        self.type("zira")
+        self.dialog._filterTimer.fire()
+        for focus in (self.dialog.filterEdit, self.dialog.listBox):
+            with self.subTest(focus=type(focus).__name__):
+                self.type("zira")
+                self.dialog._filterTimer.fire()
+                closes = self.press_in_filter(self.module.wx.WXK_ESCAPE, focus)
+                self.assertFalse(closes, "Escape closed the dialog while the list was filtered")
+                self.assertEqual(self.dialog.filterEdit.value, "")
+                self.assertEqual(self.visible(), ["Agnieszka", "News", "Reading"])
+                self.assertEqual(self.selected(), "Reading")
+                self.assertEqual(self.messages[-1], "Filter cleared")
+
+    def test_escape_clears_a_filter_still_waiting_for_the_pause(self):
+        self.type("zira")
+        self.assertFalse(self.press_in_filter(self.module.wx.WXK_ESCAPE))
+        self.assertEqual(self.dialog.filterEdit.value, "")
+        self.assertFalse(self.dialog._filterTimer.IsRunning())
+        self.assertEqual(len(self.visible()), 3)
+
+    def test_escape_without_a_filter_closes_the_dialog(self):
+        self.assertTrue(self.press_in_filter(self.module.wx.WXK_ESCAPE))
+        self.assertTrue(self.press_in_filter(self.module.wx.WXK_ESCAPE, self.dialog.listBox))
+
+    def test_the_help_icon_is_an_svg_drawn_in_the_given_colour(self):
+        import xml.etree.ElementTree as ElementTree
+        svg = self.module.help_icon_svg("#123456")
+        root = ElementTree.fromstring(svg)
+        self.assertTrue(root.tag.endswith("svg"))
+        self.assertIn("#123456", svg)
+        # wx draws SVG with NanoSVG, which cannot render text.
+        self.assertNotIn("<text", svg)
 
     def test_down_arrow_in_the_filter_moves_to_the_filtered_list(self):
         self.type("david")

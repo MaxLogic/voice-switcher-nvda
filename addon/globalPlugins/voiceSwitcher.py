@@ -224,6 +224,29 @@ class _FilterParser:
 			self.depth -= 1
 
 
+def help_icon_svg(colour):
+	"""A question mark in a circle, drawn in colour. Paths only: wx draws SVG with NanoSVG, which has no text."""
+	return (
+		'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+		'<circle cx="8" cy="8" r="6.9" fill="none" stroke="{colour}" stroke-width="1.4"/>'
+		'<path d="M5.9 6.3 A2.1 2.1 0 1 1 8.8 8.25 C8.2 8.55 8 8.95 8 9.6 V10.1" fill="none" '
+		'stroke="{colour}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+		'<circle cx="8" cy="12.1" r="0.95" fill="{colour}"/>'
+		'</svg>'
+	).format(colour=colour)
+
+
+def _help_icon_bundle():
+	"""The help icon in the system's button text colour, so it follows high contrast themes. None if wx cannot draw it."""
+	try:
+		colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNTEXT).GetAsString(wx.C2S_HTML_SYNTAX)
+		bundle = wx.BitmapBundle.FromSVG(help_icon_svg(colour).encode("utf-8"), wx.Size(16, 16))
+		return bundle if bundle.IsOk() else None
+	except Exception:
+		log.debugWarning("Voice Switcher could not draw the filter help icon", exc_info=True)
+		return None
+
+
 def parse_filter(query):
 	"""Return a predicate that tells whether any of the given texts match an Everything Search style filter.
 
@@ -579,6 +602,7 @@ def _filter_help_text():
 		_("Other Everything Search functions and modifiers are not supported."),
 		"",
 		_("In the filter field, press Down Arrow to move to the preset list, Enter to load the selected preset and close, and F1 to open this help."),
+		_("While the list is filtered, Escape clears the filter. Press Escape again to close the dialog."),
 	))
 
 
@@ -625,8 +649,13 @@ class PresetManagerDialog(wx.Dialog):
 		sizerHelper = gui.guiHelper.BoxSizerHelper(self, orientation=wx.VERTICAL)
 		filterHelper = gui.guiHelper.LabeledControlHelper(self, _("&Filter"), wx.TextCtrl, size=(360, -1))
 		self.filterEdit = filterHelper.control
-		# The button shows only "?", so a screen reader gets a spoken name from _NamedAccessible.
-		self.filterHelpButton = wx.Button(self, label=_("?"), style=wx.BU_EXACTFIT)
+		# The button shows only an icon, so a screen reader gets a spoken name from _NamedAccessible.
+		icon = _help_icon_bundle()
+		if icon is not None:
+			self.filterHelpButton = wx.BitmapButton(self, bitmap=icon)
+		else:
+			self.filterHelpButton = wx.Button(self, label=_("?"), style=wx.BU_EXACTFIT)
+		self.filterHelpButton.SetToolTip(_("Filter help"))
 		self.filterHelpButton.SetAccessible(_NamedAccessible(self.filterHelpButton, _("Filter help")))
 		filterHelper.sizer.AddSpacer(gui.guiHelper.SPACE_BETWEEN_ASSOCIATED_CONTROL_HORIZONTAL)
 		filterHelper.sizer.Add(self.filterHelpButton, flag=wx.ALIGN_CENTER_VERTICAL)
@@ -734,6 +763,16 @@ class PresetManagerDialog(wx.Dialog):
 		if hadEntries and not self._entries:
 			ui.message(_("No presets match the filter."))
 
+	def clearFilter(self):
+		"""Show every preset again, keeping the selected one selected."""
+		if self._filterTimer is not None and self._filterTimer.IsRunning():
+			self._filterTimer.Stop()
+		selected = self._selected_entry()
+		self.filterEdit.ChangeValue("")
+		self._filterQuery = ""
+		self.refresh_list(select_name=selected[0] if selected is not None else None)
+		ui.message(_("Filter cleared"))
+
 	def showPreset(self, name):
 		"""Refresh the list with a preset selected, clearing the filter if it would hide that preset."""
 		self.applyPendingFilter()
@@ -776,6 +815,14 @@ class PresetManagerDialog(wx.Dialog):
 		event.Skip()
 
 	def onDialogCharHook(self, event):
+		if (
+			event.GetKeyCode() == wx.WXK_ESCAPE
+			and not event.HasAnyModifiers()
+			and (self.filterEdit.GetValue() or self._filterQuery)
+		):
+			# While the list is filtered, Escape shows every preset again. Pressed once more, it closes.
+			self.clearFilter()
+			return
 		focus = wx.Window.FindFocus()
 		if focus is self.filterEdit and not event.HasAnyModifiers():
 			key = event.GetKeyCode()

@@ -58,7 +58,7 @@ The **Filter** field above the preset list narrows the list as you type. The lis
 
 Inside quotes, `|`, `<`, `>`, `!`, `*` and `?` are ordinary characters. Other Everything Search functions and modifiers are not supported.
 
-In the filter field, press `Down Arrow` to move to the preset list, `Enter` to load the selected preset and close the dialog, and `F1` for help on the syntax. The **?** button next to the field shows the same help.
+In the filter field, press `Down Arrow` to move to the preset list, `Enter` to load the selected preset and close the dialog, and `F1` for help on the syntax. The help button next to the field, shown as a question mark icon, opens the same help. While the list is filtered, `Escape` clears the filter; press it again to close the dialog.
 
 ## Tips
 
