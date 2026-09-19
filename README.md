@@ -1,4 +1,4 @@
-# Voice Switcher
+# MaxLogic Voice Switcher
 
 Voice Switcher is an NVDA add-on that helps you save and reload speech voice presets from a simple dialog. It is designed to be easy to use with a screen reader and to make it quicker to return to a preferred voice setup.
 
@@ -17,6 +17,8 @@ Voice Switcher is an NVDA add-on that helps you save and reload speech voice pre
 4. Restart NVDA if prompted.
 
 After installation, the add-on will be available the next time NVDA starts.
+
+Version 0.2.0 changed the add-on ID from `voiceSwitcher` to `maxlogicVoiceSwitcher`, because another add-on in the NVDA Add-on Store already uses the old ID. Installing 0.2.0 or later removes the old MaxLogic Voice Switcher after the restart. Your presets are kept.
 
 ## How To Use
 

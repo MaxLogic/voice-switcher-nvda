@@ -1006,7 +1006,7 @@ class PresetManagerDialog(wx.Dialog):
 
 
 class GlobalPlugin(BaseGlobalPlugin):
-	scriptCategory = _("Voice Switcher")
+	scriptCategory = _("MaxLogic Voice Switcher")
 
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)

@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-PLUGIN_PATH = Path(__file__).resolve().parents[1] / "addon/globalPlugins/voiceSwitcher.py"
+PLUGIN_PATH = Path(__file__).resolve().parents[1] / "addon/globalPlugins/maxlogicVoiceSwitcher.py"
 
 
 class _Dialog(object):

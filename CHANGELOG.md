@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- The add-on ID is now `maxlogicVoiceSwitcher` and its name is MaxLogic Voice Switcher, because another add-on in the NVDA Add-on Store already uses `voiceSwitcher`. Installing 0.2.0 removes the old MaxLogic `voiceSwitcher` add-on after the NVDA restart. Saved presets are kept. A `voiceSwitcher` add-on by another author is left alone.
 - While the preset list is filtered, Escape clears the filter instead of closing the dialog. The filter help button shows a question mark icon, drawn in the system text colour so it follows high contrast themes.
 - The preset dialog has a Filter field (Alt+F) above the list that narrows it as you type, using a subset of the Everything Search syntax. The ? button next to it, or F1 in the field, explains the syntax.
 - Loading a preset for a synth whose settings NVDA has never saved works again. It failed with "The preset could not be applied", for example when switching from XTTS back to a SAPI 5 voice, and the rollback after such a failure failed too.
