@@ -64,12 +64,12 @@
 	</p>
 	<ul>
 		<li>Space: every word must match. <code>zira 50</code></li>
-		<li><code>|</code>: either side may match. <code>zira | agnieszka</code></li>
+		<li><code>|</code>: either side may match. <code>zira | david</code></li>
 		<li><code>!</code> before a word: the word must not match. <code>!sapi5</code></li>
 		<li>Quotes: an exact phrase, spaces included. <code>"voice: zira"</code></li>
-		<li><code>&lt;</code> and <code>&gt;</code>: group words. <code>&lt;zira | agnieszka&gt; !32</code></li>
-		<li><code>|</code> binds more tightly than a space, so <code>polish zira|agnieszka</code> means polish, and zira or agnieszka.</li>
-		<li><code>*</code> matches any number of characters and <code>?</code> exactly one. A word with <code>*</code> or <code>?</code> must match the whole list row or the whole synthesizer name. <code>agn*</code> finds presets whose name starts with agn, <code>sapi5*</code> finds SAPI 5 presets.</li>
+		<li><code>&lt;</code> and <code>&gt;</code>: group words. <code>&lt;zira | david&gt; !32</code></li>
+		<li><code>|</code> binds more tightly than a space, so <code>english zira|david</code> means english, and zira or david.</li>
+		<li><code>*</code> matches any number of characters and <code>?</code> exactly one. A word with <code>*</code> or <code>?</code> must match the whole list row or the whole synthesizer name. <code>dav*</code> finds presets whose name starts with dav, <code>sapi5*</code> finds SAPI 5 presets.</li>
 		<li><code>case:</code> before a word or group makes it case sensitive. <code>case:Zira</code></li>
 	</ul>
 	<p>Inside quotes, <code>|</code>, <code>&lt;</code>, <code>&gt;</code>, <code>!</code>, <code>*</code> and <code>?</code> are ordinary characters. Other Everything Search functions and modifiers are not supported.</p>
