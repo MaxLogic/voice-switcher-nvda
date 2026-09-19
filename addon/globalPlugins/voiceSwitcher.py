@@ -92,6 +92,153 @@ def _clean_voice_name(voice_name):
 	return name or voice_name.strip()
 
 
+FILTER_DEBOUNCE_MS = 200
+# Deeper nesting of "<" or "!" is ignored, so a pasted wall of brackets cannot exhaust the stack.
+FILTER_MAX_NESTING = 32
+
+
+def _filter_tokens(query):
+	"""Split an Everything Search style filter into tokens. Unclosed quotes run to the end."""
+	tokens = []
+	index = 0
+	length = len(query)
+	while index < length:
+		char = query[index]
+		if char.isspace():
+			index += 1
+			continue
+		if char in "|<>!":
+			tokens.append((char, None))
+			index += 1
+			continue
+		if query[index:index + 5].casefold() == "case:":
+			tokens.append(("case", None))
+			index += 5
+			continue
+		# A word runs to the next space or operator; quoted parts may contain both.
+		parts = []
+		while index < length:
+			char = query[index]
+			if char == '"':
+				end = query.find('"', index + 1)
+				if end == -1:
+					end = length
+				parts.append((query[index + 1:end], True))
+				index = end + 1
+				continue
+			if char.isspace() or char in "|<>":
+				break
+			parts.append((char, False))
+			index += 1
+		tokens.append(("word", parts))
+	return tokens
+
+
+def _word_matcher(parts, caseSensitive):
+	fold = (lambda text: text) if caseSensitive else str.casefold
+	hasWildcard = any(not quoted and text in ("*", "?") for text, quoted in parts)
+	if not hasWildcard:
+		needle = fold("".join(text for text, quoted in parts))
+		return lambda fields: any(needle in fold(field) for field in fields)
+	# Like Everything, a word with a wildcard must match a whole field, not a part of it.
+	pattern = []
+	for text, quoted in parts:
+		if not quoted and text == "*":
+			pattern.append(".*")
+		elif not quoted and text == "?":
+			pattern.append(".")
+		else:
+			pattern.append(re.escape(fold(text)))
+	regex = re.compile("".join(pattern), re.DOTALL)
+	return lambda fields: any(regex.fullmatch(fold(field)) for field in fields)
+
+
+class _FilterParser:
+	"""Space is AND, "|" is OR and binds tighter, "!" is NOT, "<" and ">" group. Stray operators are ignored."""
+
+	def __init__(self, tokens):
+		self.tokens = tokens
+		self.pos = 0
+		self.depth = 0
+
+	def peek(self):
+		if self.pos < len(self.tokens):
+			return self.tokens[self.pos][0]
+		return None
+
+	def parseAll(self, caseSensitive, inGroup=False):
+		matchers = []
+		while True:
+			kind = self.peek()
+			if kind is None or (kind == ">" and inGroup):
+				break
+			if kind == ">":
+				self.pos += 1
+				continue
+			matcher = self.parseAny(caseSensitive)
+			if matcher is not None:
+				matchers.append(matcher)
+		return lambda fields: all(matcher(fields) for matcher in matchers)
+
+	def parseAny(self, caseSensitive):
+		options = []
+		while True:
+			while self.peek() == "|":
+				self.pos += 1
+			option = self.parseUnary(caseSensitive)
+			if option is not None:
+				options.append(option)
+			if self.peek() != "|":
+				break
+		if not options:
+			return None
+		if len(options) == 1:
+			return options[0]
+		return lambda fields: any(option(fields) for option in options)
+
+	def parseUnary(self, caseSensitive):
+		kind = self.peek()
+		if kind == "word":
+			parts = self.tokens[self.pos][1]
+			self.pos += 1
+			return _word_matcher(parts, caseSensitive)
+		if kind not in ("!", "<", "case"):
+			return None
+		self.pos += 1
+		if self.depth >= FILTER_MAX_NESTING:
+			return None
+		self.depth += 1
+		try:
+			if kind == "case":
+				return self.parseUnary(True)
+			if kind == "!":
+				operand = self.parseUnary(caseSensitive)
+				if operand is None:
+					return None
+				return lambda fields: not operand(fields)
+			group = self.parseAll(caseSensitive, inGroup=True)
+			if self.peek() == ">":
+				self.pos += 1
+			return group
+		finally:
+			self.depth -= 1
+
+
+def parse_filter(query):
+	"""Return a predicate that tells whether any of the given texts match an Everything Search style filter.
+
+	Supported: space (all words), "|" (either side), "!" (not), quoted phrases, "<" ">" grouping,
+	"*" and "?" wildcards (the word must then match a whole text) and the "case:" modifier.
+	Malformed filters never raise; unclosed quotes and groups end at the end of the filter.
+	"""
+	matcher = _FilterParser(_filter_tokens(query or "")).parseAll(False)
+	return lambda *fields: matcher(fields)
+
+
+def preset_matches(query, *fields):
+	return parse_filter(query)(*fields)
+
+
 def _serializable_value(value):
 	return isinstance(value, (str, int, float, bool)) or value is None
 
@@ -400,6 +547,66 @@ def apply_preset(preset):
 	return True
 
 
+class _NamedAccessible(wx.Accessible):
+	"""Gives a control a spoken name that differs from its visible label."""
+
+	def __init__(self, window, name):
+		super().__init__(window)
+		self._name = name
+
+	def GetName(self, childId):
+		return (wx.ACC_OK, self._name)
+
+
+def _filter_help_text():
+	return "\n".join((
+		_("The filter shows only the presets that match what you type."),
+		_("It searches the list row, which holds the preset name, voice and speed, and the synthesizer name."),
+		_("Letter case is ignored. The list updates shortly after you stop typing."),
+		"",
+		_("Supported syntax, a subset of Everything Search:"),
+		_("Space: every word must match. Example: zira 50"),
+		_("Vertical bar |: either side may match. Example: zira | agnieszka"),
+		_("Exclamation mark ! before a word: the word must not match. Example: !sapi5"),
+		_("Quotes: an exact phrase, spaces included. Example: \"voice: zira\""),
+		_("Angle brackets < and >: group words. Example: <zira | agnieszka> !32"),
+		_("A vertical bar binds more tightly than a space: polish zira|agnieszka means polish, and zira or agnieszka."),
+		_("Asterisk * matches any number of characters, question mark ? matches exactly one."),
+		_("A word with * or ? must match the whole list row or the whole synthesizer name, not just a part of it."),
+		_("Examples: agn* finds presets whose name starts with agn. *50% finds presets with speed 50%. sapi5* finds SAPI 5 presets."),
+		_("case: before a word or a group makes it case sensitive. Example: case:Zira"),
+		_("Inside quotes, | < > ! * and ? are ordinary characters."),
+		_("Other Everything Search functions and modifiers are not supported."),
+		"",
+		_("In the filter field, press Down Arrow to move to the preset list, Enter to load the selected preset and close, and F1 to open this help."),
+	))
+
+
+class FilterHelpDialog(wx.Dialog):
+	def __init__(self, parent):
+		super().__init__(parent, title=_("Filter help"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+		mainSizer = wx.BoxSizer(wx.VERTICAL)
+		sizerHelper = gui.guiHelper.BoxSizerHelper(self, orientation=wx.VERTICAL)
+		self.helpText = sizerHelper.addLabeledControl(
+			_("Filter &syntax"),
+			wx.TextCtrl,
+			value=_filter_help_text(),
+			style=wx.TE_MULTILINE | wx.TE_READONLY,
+			size=(560, 320),
+		)
+		buttonHelper = gui.guiHelper.ButtonHelper(orientation=wx.HORIZONTAL)
+		closeButton = buttonHelper.addButton(self, wx.ID_CLOSE, _("&Close"))
+		closeButton.Bind(wx.EVT_BUTTON, lambda event: self.EndModal(wx.ID_CLOSE))
+		sizerHelper.addDialogDismissButtons(buttonHelper)
+		self.SetEscapeId(wx.ID_CLOSE)
+		mainSizer.Add(sizerHelper.sizer, border=gui.guiHelper.BORDER_FOR_DIALOGS, flag=wx.ALL)
+		self.SetSizer(mainSizer)
+		mainSizer.Fit(self)
+		self.helpText.SetInsertionPoint(0)
+		self.helpText.SetFocus()
+		self.CenterOnScreen()
+
+
 class PresetManagerDialog(wx.Dialog):
 	def __init__(self, parent, store, initiallySelectedPresetName=None, onPresetLoaded=None):
 		super().__init__(
@@ -411,9 +618,22 @@ class PresetManagerDialog(wx.Dialog):
 		self._entries = []
 		self._initiallySelectedPresetName = initiallySelectedPresetName
 		self._onPresetLoaded = onPresetLoaded
+		self._filterQuery = ""
+		self._filterTimer = None
 
 		mainSizer = wx.BoxSizer(wx.VERTICAL)
 		sizerHelper = gui.guiHelper.BoxSizerHelper(self, orientation=wx.VERTICAL)
+		filterHelper = gui.guiHelper.LabeledControlHelper(self, _("&Filter"), wx.TextCtrl, size=(360, -1))
+		self.filterEdit = filterHelper.control
+		# The button shows only "?", so a screen reader gets a spoken name from _NamedAccessible.
+		self.filterHelpButton = wx.Button(self, label=_("?"), style=wx.BU_EXACTFIT)
+		self.filterHelpButton.SetAccessible(_NamedAccessible(self.filterHelpButton, _("Filter help")))
+		filterHelper.sizer.AddSpacer(gui.guiHelper.SPACE_BETWEEN_ASSOCIATED_CONTROL_HORIZONTAL)
+		filterHelper.sizer.Add(self.filterHelpButton, flag=wx.ALIGN_CENTER_VERTICAL)
+		sizerHelper.addItem(filterHelper.sizer)
+		self.filterEdit.Bind(wx.EVT_TEXT, self.onFilterTextChanged)
+		self.filterHelpButton.Bind(wx.EVT_BUTTON, self.onFilterHelp)
+
 		self.listBox = sizerHelper.addLabeledControl(
 			_("Saved &presets"),
 			wx.ListBox,
@@ -450,11 +670,15 @@ class PresetManagerDialog(wx.Dialog):
 		self.Bind(wx.EVT_SHOW, self.onShow)
 
 	def refresh_list(self, select_name=None):
+		matches = parse_filter(self._filterQuery)
 		self.listBox.Clear()
 		self._entries = []
 		for name, preset in self.store.get_sorted_items():
+			text = self.format_entry(name, preset)
+			if not matches(text, preset.get("synth") or ""):
+				continue
 			self._entries.append((name, preset))
-			self.listBox.Append(self.format_entry(name, preset))
+			self.listBox.Append(text)
 
 		if not self._entries:
 			self._sync_buttons()
@@ -482,8 +706,49 @@ class PresetManagerDialog(wx.Dialog):
 				index = 0
 				self.listBox.SetSelection(index)
 			self.listBox.SetFocus()
+		elif self._filterQuery.strip():
+			self.filterEdit.SetFocus()
 		else:
 			self.saveButton.SetFocus()
+
+	def onFilterTextChanged(self, event):
+		# Each keystroke restarts the pause, so the list is rebuilt once the user stops typing.
+		if self._filterTimer is None:
+			self._filterTimer = wx.CallLater(FILTER_DEBOUNCE_MS, self._applyFilter)
+		else:
+			self._filterTimer.Start(FILTER_DEBOUNCE_MS)
+
+	def applyPendingFilter(self):
+		if self._filterTimer is not None and self._filterTimer.IsRunning():
+			self._filterTimer.Stop()
+			self._applyFilter()
+
+	def _applyFilter(self):
+		if not self:
+			# The dialog was destroyed before the pause ended.
+			return
+		hadEntries = bool(self._entries)
+		selected = self._selected_entry()
+		self._filterQuery = self.filterEdit.GetValue()
+		self.refresh_list(select_name=selected[0] if selected is not None else None)
+		if hadEntries and not self._entries:
+			ui.message(_("No presets match the filter."))
+
+	def showPreset(self, name):
+		"""Refresh the list with a preset selected, clearing the filter if it would hide that preset."""
+		self.applyPendingFilter()
+		self.refresh_list(select_name=name)
+		if self._filterQuery and all(entryName != name for entryName, _preset in self._entries):
+			self.filterEdit.ChangeValue("")
+			self._filterQuery = ""
+			self.refresh_list(select_name=name)
+
+	def onFilterHelp(self, event):
+		dialog = FilterHelpDialog(self)
+		try:
+			dialog.ShowModal()
+		finally:
+			dialog.Destroy()
 
 	def format_entry(self, name, preset):
 		voice_name = preset.get("voice_name") or _("Unknown voice")
@@ -511,8 +776,26 @@ class PresetManagerDialog(wx.Dialog):
 		event.Skip()
 
 	def onDialogCharHook(self, event):
+		focus = wx.Window.FindFocus()
+		if focus is self.filterEdit and not event.HasAnyModifiers():
+			key = event.GetKeyCode()
+			if key == wx.WXK_F1:
+				self.onFilterHelp(None)
+				return
+			if key == wx.WXK_DOWN:
+				self.applyPendingFilter()
+				if self._entries:
+					self.focusPresetList()
+					return
+			elif key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+				# Like Enter in the list, but first bring the list up to date with what was typed.
+				self.applyPendingFilter()
+				self.onLoad(None, closeAfterLoad=True)
+				return
+			event.Skip()
+			return
 		# List shortcuts must not override Enter on Save, Rename or Close.
-		if wx.Window.FindFocus() is not self.listBox or event.HasAnyModifiers():
+		if focus is not self.listBox or event.HasAnyModifiers():
 			event.Skip()
 			return
 		key = event.GetKeyCode()
@@ -584,7 +867,7 @@ class PresetManagerDialog(wx.Dialog):
 			else:
 				self.store.add(previous_preset)
 			return
-		self.refresh_list(select_name=name)
+		self.showPreset(name)
 		ui.message(_("Preset updated.") if replacing_existing else _("Preset saved."))
 
 	def onRename(self, event):
@@ -628,7 +911,7 @@ class PresetManagerDialog(wx.Dialog):
 			if replaced_preset is not None:
 				self.store.add(replaced_preset)
 			return
-		self.refresh_list(select_name=new_name)
+		self.showPreset(new_name)
 		ui.message(_("Preset renamed."))
 
 	def onDelete(self, event):

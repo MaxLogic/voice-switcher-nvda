@@ -41,6 +41,24 @@ Button access keys:
 - `Alt+R` renames the selected preset.
 - `Alt+D` deletes the selected preset.
 - `Alt+C` closes the dialog.
+- `Alt+F` moves to the filter field.
+
+## Filtering Presets
+
+The **Filter** field above the preset list narrows the list as you type. The list updates shortly after you stop typing. The filter searches the list row (preset name, voice and speed) and the synthesizer name, and ignores letter case. It supports a subset of the Everything Search syntax:
+
+- Space: every word must match. `zira 50`
+- `|`: either side may match. `zira | agnieszka`
+- `!` before a word: the word must not match. `!sapi5`
+- Quotes: an exact phrase, spaces included. `"voice: zira"`
+- `<` and `>`: group words. `<zira | agnieszka> !32`
+- `|` binds more tightly than a space, so `polish zira|agnieszka` means polish, and zira or agnieszka.
+- `*` matches any number of characters and `?` exactly one. A word with `*` or `?` must match the whole list row or the whole synthesizer name. `agn*` finds presets whose name starts with agn, `sapi5*` finds SAPI 5 presets.
+- `case:` before a word or group makes it case sensitive. `case:Zira`
+
+Inside quotes, `|`, `<`, `>`, `!`, `*` and `?` are ordinary characters. Other Everything Search functions and modifiers are not supported.
+
+In the filter field, press `Down Arrow` to move to the preset list, `Enter` to load the selected preset and close the dialog, and `F1` for help on the syntax. The **?** button next to the field shows the same help.
 
 ## Tips
 

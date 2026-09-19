@@ -98,12 +98,37 @@ class _Focus(object):
     window = None
 
 
+class _CallLater(object):
+    """wx.CallLater that fires only when the test says the delay has passed."""
+    started = []
+
+    def __init__(self, millis, fn, *args):
+        self.fn, self.args = fn, args
+        self.Start(millis)
+
+    def Start(self, millis=None):
+        self.millis, self.running = millis, True
+        _CallLater.started.append(millis)
+
+    def Stop(self):
+        self.running = False
+
+    def IsRunning(self):
+        return self.running
+
+    def fire(self):
+        self.running = False
+        self.fn(*self.args)
+
+
 def load_plugin(config_dir, conf=None, synths=None):
     class _Base(object):
         def __init__(self, *args, **kwargs): pass
 
     wx = types.SimpleNamespace(
-        Dialog=_Base, CallAfter=lambda fn, *args: fn(*args),
+        Dialog=_Base, Accessible=_Base, CallAfter=lambda fn, *args: fn(*args),
+        CallLater=_CallLater, NOT_FOUND=-1,
+        WXK_DOWN=317, WXK_RETURN=13, WXK_NUMPAD_ENTER=370, WXK_F1=340, WXK_F2=341, WXK_DELETE=127,
         Window=types.SimpleNamespace(FindFocus=lambda: _Focus.window),
         GetTopLevelParent=lambda window: getattr(window, "top", None),
     )
@@ -224,6 +249,257 @@ class ApplyPresetTests(unittest.TestCase):
         self.assertFalse(self.module.apply_preset(self.preset("A voice no synth has")))
         self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
         self.assertEqual(self.conf.speech["maxlogicXTTSv2"].dict(), {"voice": "Poon1", "rate": 50})
+
+
+def _row(name, voice="Zira", speed=50):
+    return "%s | Voice: %s | Speed: %s%%" % (name, voice, speed)
+
+
+class FilterSyntaxTests(unittest.TestCase):
+    """The preset filter understands a subset of Everything Search syntax."""
+
+    def setUp(self):
+        translate = patch.object(builtins, "_", lambda text: text, create=True)
+        translate.start()
+        self.addCleanup(translate.stop)
+        self.module, __, __, patcher = load_plugin(tempfile.gettempdir())
+        self.addCleanup(patcher.stop)
+
+    def matches(self, query, *fields):
+        return self.module.preset_matches(query, *fields)
+
+    def test_an_empty_filter_shows_everything(self):
+        self.assertTrue(self.matches("", _row("Reading")))
+        self.assertTrue(self.matches("   ", _row("Reading")))
+
+    def test_space_means_all_words_must_match_ignoring_case(self):
+        self.assertTrue(self.matches("READ zira", _row("Reading")))
+        self.assertFalse(self.matches("read agnieszka", _row("Reading")))
+
+    def test_a_bar_means_either_side(self):
+        for query in ("agn | zira", "agn|zira", "zira |agn"):
+            self.assertTrue(self.matches(query, _row("Agnieszka", voice="Agnieszka")), query)
+            self.assertTrue(self.matches(query, _row("Reading")), query)
+            self.assertFalse(self.matches(query, _row("News", voice="David")), query)
+
+    def test_a_bar_binds_tighter_than_a_space(self):
+        self.assertTrue(self.matches("polish agn|zira", _row("Polish", voice="Zira")))
+        self.assertFalse(self.matches("polish agn|zira", _row("English", voice="Zira")))
+
+    def test_an_exclamation_mark_excludes_a_word(self):
+        self.assertFalse(self.matches("!sapi", _row("Reading"), "sapi5"))
+        self.assertTrue(self.matches("!sapi", _row("Reading"), "espeak"))
+
+    def test_quotes_search_an_exact_phrase(self):
+        self.assertTrue(self.matches('"voice: zira"', _row("Reading")))
+        self.assertFalse(self.matches('"reading zira"', _row("Reading")))
+        self.assertTrue(self.matches('"a | b"', _row("a | b")))
+
+    def test_angle_brackets_group_terms(self):
+        query = "<agn | zira> !32"
+        self.assertTrue(self.matches(query, _row("Polish", voice="Agnieszka"), "sapi5"))
+        self.assertFalse(self.matches(query, _row("Polish", voice="Agnieszka"), "sapi5_32"))
+        self.assertFalse(self.matches(query, _row("News", voice="David"), "sapi5"))
+
+    def test_a_wildcard_word_must_match_a_whole_field(self):
+        row = _row("Agnieszka", voice="Agnieszka", speed=80)
+        self.assertTrue(self.matches("agn*", row, "sapi5"))
+        self.assertTrue(self.matches("*80%", row, "sapi5"))
+        self.assertTrue(self.matches("sapi?", row, "sapi5"))
+        self.assertFalse(self.matches("sapi?", row, "sapi5_32"))
+        self.assertFalse(self.matches("zieszk*", row, "sapi5"))
+        self.assertTrue(self.matches("*nie?zka*", row, "sapi5"))
+
+    def test_wildcards_inside_quotes_are_plain_characters(self):
+        self.assertFalse(self.matches('"agn*"', _row("Agnieszka")))
+        self.assertTrue(self.matches('"agn*"', _row("agn* test")))
+
+    def test_case_modifier_makes_a_word_case_sensitive(self):
+        self.assertTrue(self.matches("case:Zira", _row("Reading")))
+        self.assertFalse(self.matches("case:zira", _row("Reading")))
+        self.assertFalse(self.matches("case:<zira | agn>", _row("Agnieszka", voice="Zira")))
+
+    def test_malformed_filters_never_raise(self):
+        for query in ('"', '"read', "<", "<read", ">", "read>", "|", "||", "!", "!<", "<>", "case:", "case:<",
+                      "*", "?", "<<<<", ">>|<<", "!" * 5000, "<" * 5000, '"\\', "[", "(", "\\"):
+            try:
+                self.module.preset_matches(query, _row("Reading"), "sapi5")
+            except Exception as error:
+                self.fail("%r raised %r" % (query[:20], error))
+
+    def test_malformed_filters_are_read_leniently(self):
+        self.assertTrue(self.matches('"voice: zi', _row("Reading")))
+        self.assertTrue(self.matches("<read | agn", _row("Reading")))
+        self.assertTrue(self.matches("read>", _row("Reading")))
+        self.assertTrue(self.matches("read |", _row("Reading")))
+
+
+class _ListBox(object):
+    def __init__(self):
+        self.items, self.selection, self.focused = [], -1, False
+
+    def Clear(self):
+        self.items, self.selection = [], -1
+
+    def Append(self, text):
+        self.items.append(text)
+
+    def SetSelection(self, index):
+        self.selection = index
+
+    def GetSelection(self):
+        return self.selection
+
+    def SetFocus(self):
+        self.focused = True
+
+
+class _Control(object):
+    def __init__(self, value=""):
+        self.value, self.enabled, self.focused = value, True, False
+
+    def GetValue(self):
+        return self.value
+
+    def ChangeValue(self, value):
+        self.value = value
+
+    def Enable(self, enable=True):
+        self.enabled = enable
+
+    def SetFocus(self):
+        self.focused = True
+
+
+class _Store(object):
+    def __init__(self, presets):
+        self.presets = {
+            name: {"name": name, "synth": synth, "settings": {}, "voice_name": voice, "rate": 50}
+            for name, voice, synth in presets
+        }
+
+    def get_sorted_items(self):
+        return sorted(self.presets.items(), key=lambda item: item[0].casefold())
+
+
+class PresetFilterDialogTests(unittest.TestCase):
+    """Typing in the filter narrows the preset list after a short pause."""
+
+    def setUp(self):
+        translate = patch.object(builtins, "_", lambda text: text, create=True)
+        translate.start()
+        self.addCleanup(translate.stop)
+        self.module, __, __, patcher = load_plugin(tempfile.gettempdir())
+        self.addCleanup(patcher.stop)
+        self.messages = []
+        self.module.ui.message = self.messages.append
+        _CallLater.started = []
+        dialog = self.module.PresetManagerDialog.__new__(self.module.PresetManagerDialog)
+        dialog.store = _Store([
+            ("Agnieszka", "Agnieszka", "sapi5_32"),
+            ("News", "David", "sapi5"),
+            ("Reading", "Zira", "sapi5"),
+        ])
+        dialog.listBox = _ListBox()
+        dialog.filterEdit = _Control()
+        dialog.loadButton, dialog.saveButton = _Control(), _Control()
+        dialog.renameButton, dialog.deleteButton = _Control(), _Control()
+        dialog._entries = []
+        dialog._filterQuery = ""
+        dialog._filterTimer = None
+        dialog.refresh_list()
+        self.dialog = dialog
+
+    def type(self, text):
+        self.dialog.filterEdit.value = text
+        self.dialog.onFilterTextChanged(None)
+
+    def visible(self):
+        return [name for name, __ in self.dialog._entries]
+
+    def selected(self):
+        return self.dialog._entries[self.dialog.listBox.selection][0]
+
+    def test_the_list_changes_only_after_the_pause(self):
+        self.type("zira")
+        self.assertEqual(len(self.visible()), 3)
+        self.assertTrue(150 <= _CallLater.started[-1] <= 250, _CallLater.started)
+        self.dialog._filterTimer.fire()
+        self.assertEqual(self.visible(), ["Reading"])
+        self.assertEqual(len(self.dialog.listBox.items), 1)
+
+    def test_each_keystroke_restarts_the_same_pause(self):
+        self.type("s")
+        timer = self.dialog._filterTimer
+        self.type("sapi5_")
+        self.assertIs(self.dialog._filterTimer, timer)
+        self.assertEqual(len(_CallLater.started), 2)
+        timer.fire()
+        self.assertEqual(self.visible(), ["Agnieszka"])
+
+    def test_the_selected_preset_stays_selected_while_it_matches(self):
+        self.dialog.listBox.selection = 2
+        self.type("sapi5 !32")
+        self.dialog._filterTimer.fire()
+        self.assertEqual(self.selected(), "Reading")
+        self.type("david")
+        self.dialog._filterTimer.fire()
+        self.assertEqual(self.selected(), "News")
+
+    def test_no_match_empties_the_list_and_disables_the_preset_buttons(self):
+        self.type("nothing like this")
+        self.dialog._filterTimer.fire()
+        self.assertEqual((self.visible(), self.dialog.listBox.items), ([], []))
+        self.assertEqual(
+            (self.dialog.loadButton.enabled, self.dialog.renameButton.enabled, self.dialog.deleteButton.enabled),
+            (False, False, False),
+        )
+        self.assertEqual(self.messages, ["No presets match the filter."])
+        self.dialog.onLoad(None)
+        self.dialog.onRename(None)
+        self.dialog.onDelete(None)
+        self.dialog.focusPresetList()
+        self.assertTrue(self.dialog.filterEdit.focused)
+
+    def test_clearing_the_filter_shows_every_preset_again(self):
+        self.type("zira")
+        self.dialog._filterTimer.fire()
+        self.type("")
+        self.dialog._filterTimer.fire()
+        self.assertEqual(self.visible(), ["Agnieszka", "News", "Reading"])
+        self.assertEqual(self.selected(), "Reading")
+
+    def test_a_pending_filter_is_applied_before_moving_to_the_list(self):
+        self.type("david")
+        self.dialog.applyPendingFilter()
+        self.assertEqual(self.visible(), ["News"])
+        self.assertFalse(self.dialog._filterTimer.IsRunning())
+
+    def press_in_filter(self, key):
+        event = types.SimpleNamespace(HasAnyModifiers=lambda: False, GetKeyCode=lambda: key, Skip=lambda: None)
+        with patch.object(_Focus, "window", self.dialog.filterEdit):
+            self.dialog.onDialogCharHook(event)
+
+    def test_down_arrow_in_the_filter_moves_to_the_filtered_list(self):
+        self.type("david")
+        self.press_in_filter(self.module.wx.WXK_DOWN)
+        self.assertEqual(self.visible(), ["News"])
+        self.assertTrue(self.dialog.listBox.focused)
+
+    def test_enter_in_the_filter_loads_the_first_match_of_what_was_typed(self):
+        loaded = []
+        self.dialog.onLoad = lambda event, closeAfterLoad=False: loaded.append((self.selected(), closeAfterLoad))
+        self.type("david")
+        self.press_in_filter(self.module.wx.WXK_RETURN)
+        self.assertEqual(loaded, [("News", True)])
+
+    def test_a_saved_preset_hidden_by_the_filter_clears_the_filter(self):
+        self.type("zira")
+        self.dialog._filterTimer.fire()
+        self.dialog.store.presets["New"] = {"name": "New", "synth": "espeak", "settings": {}, "voice_name": "Max", "rate": 50}
+        self.dialog.showPreset("New")
+        self.assertEqual(self.dialog.filterEdit.value, "")
+        self.assertEqual(self.selected(), "New")
 
 
 if __name__ == "__main__":

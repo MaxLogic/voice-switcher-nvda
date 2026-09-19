@@ -52,7 +52,27 @@
 		<li><strong>Alt+R</strong> renames the selected preset.</li>
 		<li><strong>Alt+D</strong> deletes the selected preset.</li>
 		<li><strong>Alt+C</strong> closes the dialog.</li>
+		<li><strong>Alt+F</strong> moves to the filter field.</li>
 	</ul>
+
+	<h2>Filtering Presets</h2>
+	<p>
+		The <strong>Filter</strong> field above the preset list narrows the list as you type. The list updates shortly after you stop typing.
+		The filter searches the list row (preset name, voice and speed) and the synthesizer name, and ignores letter case.
+		It supports a subset of the Everything Search syntax:
+	</p>
+	<ul>
+		<li>Space: every word must match. <code>zira 50</code></li>
+		<li><code>|</code>: either side may match. <code>zira | agnieszka</code></li>
+		<li><code>!</code> before a word: the word must not match. <code>!sapi5</code></li>
+		<li>Quotes: an exact phrase, spaces included. <code>"voice: zira"</code></li>
+		<li><code>&lt;</code> and <code>&gt;</code>: group words. <code>&lt;zira | agnieszka&gt; !32</code></li>
+		<li><code>|</code> binds more tightly than a space, so <code>polish zira|agnieszka</code> means polish, and zira or agnieszka.</li>
+		<li><code>*</code> matches any number of characters and <code>?</code> exactly one. A word with <code>*</code> or <code>?</code> must match the whole list row or the whole synthesizer name. <code>agn*</code> finds presets whose name starts with agn, <code>sapi5*</code> finds SAPI 5 presets.</li>
+		<li><code>case:</code> before a word or group makes it case sensitive. <code>case:Zira</code></li>
+	</ul>
+	<p>Inside quotes, <code>|</code>, <code>&lt;</code>, <code>&gt;</code>, <code>!</code>, <code>*</code> and <code>?</code> are ordinary characters. Other Everything Search functions and modifiers are not supported.</p>
+	<p>In the filter field, press <strong>Down Arrow</strong> to move to the preset list, <strong>Enter</strong> to load the selected preset and close the dialog, and <strong>F1</strong> for help on the syntax. The <strong>?</strong> button next to the field shows the same help.</p>
 
 	<h2>Tips</h2>
 	<ul>

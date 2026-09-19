@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The preset dialog has a Filter field (Alt+F) above the list that narrows it as you type, using a subset of the Everything Search syntax. The ? button next to it, or F1 in the field, explains the syntax.
 - Loading a preset for a synth whose settings NVDA has never saved works again. It failed with "The preset could not be applied", for example when switching from XTTS back to a SAPI 5 voice, and the rollback after such a failure failed too.
 - If the presets file cannot be read, it is kept next to the original with `.unreadable-` and the date in its name, instead of being overwritten by the next save.
 - Pressing NVDA+W while the preset dialog is open never opens a second one. If focus is elsewhere, the dialog comes to the front with the preset list focused; if focus is already in the dialog, it stays where it is.
