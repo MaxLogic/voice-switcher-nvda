@@ -5,3 +5,5 @@ dist/
 .pytest_cache/
 .venv/
 .helper-venv/
+.agents/
+*.nvda-addon
