@@ -186,6 +186,47 @@ class VoiceSwitcherTests(unittest.TestCase):
         with open(self.path, encoding="utf-8") as handle:
             self.assertIn("New", json.load(handle)["presets"])
 
+    def test_an_addon_can_save_a_voice_without_switching_the_active_synth(self):
+        preset = self.module.save_voice_preset(
+            name="Heart",
+            synth="maxlogic_kokoro",
+            settings={"voice": "af_heart"},
+            voice_name="Heart",
+        )
+
+        self.assertEqual(preset["settings"], {"voice": "af_heart"})
+        with open(self.path, encoding="utf-8") as handle:
+            saved = json.load(handle)["presets"]["Heart"]
+        self.assertEqual((saved["synth"], saved["voice_name"]), ("maxlogic_kokoro", "Heart"))
+
+    def test_invalid_json_shapes_do_not_break_startup_or_lose_the_original(self):
+        for payload in ([], None, {"presets": []}):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "presets.json"
+                original = json.dumps(payload)
+                path.write_text(original, encoding="utf-8")
+                store = self.module.PresetStore(str(path))
+                store.load()
+                self.assertEqual(store.presets, {})
+                store.save()
+                backups = list(Path(folder).glob("presets.json.unreadable-*"))
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(backups[0].read_text(encoding="utf-8"), original)
+
+    def test_an_addon_cannot_replace_a_named_preset_without_saying_so(self):
+        self.module.save_voice_preset(
+            name="Heart", synth="maxlogic_kokoro", settings={"voice": "af_heart"}
+        )
+
+        with self.assertRaises(self.module.DuplicatePresetNameError):
+            self.module.save_voice_preset(
+                name="Heart", synth="maxlogic_xtts_v2", settings={"voice": "heart"}
+            )
+
+        with open(self.path, encoding="utf-8") as handle:
+            saved = json.load(handle)["presets"]["Heart"]
+        self.assertEqual(saved["synth"], "maxlogic_kokoro")
+
     def press_again_while_open(self, focus_inside):
         def press():
             dialog = self.shown[0]
@@ -536,6 +577,24 @@ class PresetFilterDialogTests(unittest.TestCase):
         self.dialog.showPreset("New")
         self.assertEqual(self.dialog.filterEdit.value, "")
         self.assertEqual(self.selected(), "New")
+
+    def test_deletion_selects_a_neighbor_and_moves_focus_off_the_delete_button(self):
+        self.dialog.store = self.module.PresetStore("unused")
+        for name in ("A", "B", "C"):
+            self.dialog.store.add({"name": name, "synth": "test", "settings": {}})
+        self.dialog.refresh_list(select_name="B")
+        self.dialog._save_store = lambda: True
+        for key in ("YES", "YES_NO", "NO_DEFAULT", "ICON_QUESTION"):
+            setattr(self.module.wx, key, 1)
+        self.module.gui.messageBox = lambda *args: self.module.wx.YES
+        self.dialog.onDelete(None)
+        self.assertEqual(self.selected(), "C")
+        self.assertTrue(self.dialog.listBox.focused)
+        self.dialog.onDelete(None)
+        self.assertEqual(self.selected(), "A")
+        self.dialog.onDelete(None)
+        self.assertEqual(self.visible(), [])
+        self.assertTrue(self.dialog.saveButton.focused)
 
 
 if __name__ == "__main__":

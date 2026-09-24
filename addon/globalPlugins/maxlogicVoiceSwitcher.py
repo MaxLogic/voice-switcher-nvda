@@ -47,6 +47,11 @@ VOICE_VENDOR_PREFIXES = (
 	"sapi",
 )
 MISSING_SETTING = object()
+_active_plugin = None
+
+
+class DuplicatePresetNameError(ValueError):
+	pass
 
 
 def _get_synth():
@@ -375,9 +380,10 @@ class PresetStore:
 			self._set_aside_unreadable_file()
 			return
 
-		presets = data.get("presets", {})
+		presets = data.get("presets", {}) if isinstance(data, dict) else None
 		if not isinstance(presets, dict):
 			log.warning("Invalid voice preset store format")
+			self._set_aside_unreadable_file()
 			return
 
 		valid_presets = {}
@@ -428,6 +434,37 @@ class PresetStore:
 
 	def get_sorted_items(self):
 		return sorted(self.presets.items(), key=lambda item: item[0].casefold())
+
+
+def save_voice_preset(*, name, synth, settings, voice_name=None, rate=None, replace=False):
+	"""Public integration API for another add-on to add one Voice Switcher preset."""
+	name = (name or "").strip()
+	synth = (synth or "").strip()
+	if not name or not synth or not isinstance(settings, dict):
+		raise ValueError("name, synth and settings are required")
+	store = _active_plugin.store if _active_plugin is not None else PresetStore(PERSISTENCE_FILE)
+	if _active_plugin is None:
+		store.load()
+	if name in store.presets and not replace:
+		raise DuplicatePresetNameError(name)
+	previous = deepcopy(store.presets.get(name))
+	preset = {
+		"name": name,
+		"synth": synth,
+		"settings": deepcopy(settings),
+		"voice_name": voice_name,
+		"rate": rate,
+	}
+	store.add(preset)
+	try:
+		store.save()
+	except Exception:
+		if previous is None:
+			store.delete(name)
+		else:
+			store.add(previous)
+		raise
+	return deepcopy(preset)
 
 
 def capture_current_preset(name):
@@ -977,12 +1014,16 @@ class PresetManagerDialog(wx.Dialog):
 		):
 			return
 		previous_preset = deepcopy(self.store.presets.get(name))
+		selected_index = self.listBox.GetSelection()
 		self.store.delete(name)
 		if not self._save_store():
 			if previous_preset is not None:
 				self.store.add(previous_preset)
 			return
 		self.refresh_list()
+		if self._entries:
+			self.listBox.SetSelection(min(selected_index, len(self._entries) - 1))
+		self.focusPresetList()
 		ui.message(_("Preset deleted."))
 
 	def onClose(self, event):
@@ -1009,11 +1050,21 @@ class GlobalPlugin(BaseGlobalPlugin):
 	scriptCategory = _("MaxLogic Voice Switcher")
 
 	def __init__(self, *args, **kwargs):
+		global _active_plugin
 		super().__init__(*args, **kwargs)
 		self.store = PresetStore(PERSISTENCE_FILE)
 		self.store.load()
+		_active_plugin = self
 		self.lastLoadedPresetName = None
 		self._dialog = None
+
+	def terminate(self):
+		global _active_plugin
+		if _active_plugin is self:
+			_active_plugin = None
+		terminate = getattr(super(), "terminate", None)
+		if terminate is not None:
+			terminate()
 
 	@scriptHandler.script(
 		description=_("Opens the voice preset manager."),
