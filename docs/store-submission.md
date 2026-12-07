@@ -11,25 +11,21 @@ The store already has an add-on with the ID `voiceSwitcher`: "Voice Switcher" by
 ## 1. Test the package in NVDA
 
 1. Close NVDA.
-2. Replace the development junction. It is still named after the old ID:
+2. The development junction `%APPDATA%\nvda\addons\maxlogicVoiceSwitcher` already points to `voice-switcher\addon`, so a restart is enough to test the code. To also test the install task, remove the junction and install `dist\maxlogicVoiceSwitcher-0.2.0.nvda-addon` normally:
    ```powershell
-   Remove-Item "$env:APPDATA\nvda\addons\voiceSwitcher"   # removes only the junction, not the repo
-   New-Item -ItemType Junction -Path "$env:APPDATA\nvda\addons\maxlogicVoiceSwitcher" -Target "F:\projects\MaxLogic\NVDA MaxLogic Plugins\voice-switcher\addon"
+   Remove-Item "$env:APPDATA\nvda\addons\maxlogicVoiceSwitcher"   # removes only the junction, not the repo
    ```
-   Or skip the junction and install `dist\maxlogicVoiceSwitcher-0.2.0.nvda-addon` normally, to also test the install task.
 3. Start NVDA. Check that NVDA+W opens the dialog, your presets are still listed, and **Input gestures** shows the category "MaxLogic Voice Switcher".
 4. Optional: to test the upgrade on a clean NVDA (portable copy), install 0.1.2, save a preset, install 0.2.0 and restart. Only MaxLogic Voice Switcher should remain, with the preset still there.
 
 ## 2. Release on GitHub
 
-The work is on branch `review/2026-09`. The release must come from `main`.
+The work is on `main`. Commit it first.
 
 ```powershell
 cd "F:\projects\MaxLogic\NVDA MaxLogic Plugins\voice-switcher"
 python -m pytest -q
 python build.py
-git switch main
-git merge --ff-only review/2026-09
 git tag v0.2.0
 git push origin main v0.2.0
 gh release create v0.2.0 dist\maxlogicVoiceSwitcher-0.2.0.nvda-addon --title "MaxLogic Voice Switcher 0.2.0" --notes-file docs\release-notes-0.2.0.md
@@ -66,7 +62,7 @@ The form does not ask for anything else. The bot reads these from `manifest.ini`
 | `summary` | `MaxLogic Voice Switcher` |
 | `version` | `0.2.0` |
 | `minimumNVDAVersion` | `2024.1` |
-| `lastTestedNVDAVersion` | `2026.2` (a released NVDA version, so `stable` is allowed) |
+| `lastTestedNVDAVersion` | `2026.3` (a released NVDA version, so `stable` is allowed) |
 
 ## 4. After submitting
 

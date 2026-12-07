@@ -7,5 +7,7 @@ Changes:
 - Loading a preset for a synth whose settings NVDA has never saved works again. Before, it failed with "The preset could not be applied", for example when you switched from XTTS back to a SAPI 5 voice.
 - If the presets file cannot be read, it is kept under a new name instead of being overwritten by the next save.
 - Pressing NVDA+W while the preset dialog is open no longer opens a second one.
+- When a preset cannot be applied, NVDA says why: its voice is not available, or its synthesizer could not be loaded.
+- Loading a preset works on an NVDA configuration that has never saved speech settings.
 
-Requires NVDA 2024.1 or later. Tested with NVDA 2026.2.
+Requires NVDA 2024.1 or later. Tested with NVDA 2026.3.

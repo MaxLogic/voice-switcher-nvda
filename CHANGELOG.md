@@ -9,6 +9,10 @@
 - If the presets file cannot be read, it is kept next to the original with `.unreadable-` and the date in its name, instead of being overwritten by the next save.
 - Pressing NVDA+W while the preset dialog is open never opens a second one. If focus is elsewhere, the dialog comes to the front with the preset list focused; if focus is already in the dialog, it stays where it is.
 - The Save current voice dialog now has the same name as its button.
+- When a preset cannot be applied, NVDA says why: "the voice ... is not available" or "the synthesizer ... could not be loaded". Before, it only said that the preset could not be applied.
+- Loading a preset works on an NVDA configuration that has never saved speech settings. Before, the command failed without a message.
+- Reloading NVDA's plugins closes an open preset dialog, so it cannot keep editing presets that the reloaded add-on no longer reads.
+- A preset that cannot be applied no longer leaves its settings behind in a configuration profile. Before, this happened when a profile other than the normal configuration was active.
 
 ## 0.1.2
 

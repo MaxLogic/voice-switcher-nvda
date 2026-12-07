@@ -78,7 +78,7 @@ Voice Switcher is intended for blind and low-vision NVDA users. The dialog is ke
 
 ## Compatibility
 
-This release targets NVDA `2026.2`, with a minimum version of `2024.1`.
+This release targets NVDA `2026.3`, with a minimum version of `2024.1`.
 
 ## Project
 
