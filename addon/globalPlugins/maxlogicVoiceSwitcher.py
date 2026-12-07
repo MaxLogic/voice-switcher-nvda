@@ -55,10 +55,7 @@ class DuplicatePresetNameError(ValueError):
 
 
 def _get_synth():
-	synth = synthDriverHandler.getSynth()
-	if synth is None:
-		return None
-	return synth
+	return synthDriverHandler.getSynth()
 
 
 def _voice_display_name(synth, voice_id, stored_voice_name=None):
@@ -315,17 +312,34 @@ def _restore_profile_section_value(section, key, snapshot):
 	section[key].update(deepcopy(snapshot))
 
 
-def _restore_speech_section_value(section, key, snapshot):
-	if snapshot is None:
-		if _section_has_key(section, key):
-			try:
-				del section[key]
-			except Exception:
-				pass
-		return
-	section[key] = deepcopy(snapshot)
-	if hasattr(section[key], "_cache"):
-		section[key]._cache.clear()
+def _snapshot_profile_values(section, key):
+	"""What each active configuration profile stores under key, in NVDA's order. None where a profile stores nothing.
+
+	section is NVDA's aggregated view of a config section. It lists the raw section of every active
+	profile in "profiles". Writing to the view changes the most recently activated profile, so only the
+	raw sections tell what a failed attempt has to undo.
+	"""
+	values = []
+	for profile_section in section.profiles:
+		if profile_section is None or key not in profile_section:
+			values.append(None)
+			continue
+		value = profile_section[key]
+		values.append(value.dict() if hasattr(value, "dict") else deepcopy(dict(value)))
+	return values
+
+
+def _restore_profile_values(section, key, values):
+	"""Put back what _snapshot_profile_values saw. NVDA's view cannot delete, so this edits the raw sections."""
+	for profile_section, value in zip(section.profiles, values):
+		if profile_section is None:
+			continue
+		if value is not None:
+			profile_section[key] = deepcopy(value)
+		elif key in profile_section:
+			del profile_section[key]
+	# The view caches what it built from the profiles, and also that a key does not exist.
+	section._cache.pop(key, None)
 
 
 def _preset_synth_candidates(synth_name, settings):
@@ -490,11 +504,16 @@ def suggest_preset_name(preset):
 	return _clean_voice_name(voice_name)
 
 
-def _apply_settings_to_config(synth_name, settings):
+def _base_profile_speech_section():
+	"""The speech section of NVDA's base profile. A new NVDA configuration has none until speech settings are saved."""
 	base_profile = config.conf.profiles[0]
 	if "speech" not in base_profile:
 		base_profile["speech"] = {}
-	profile_speech_section = base_profile["speech"]
+	return base_profile["speech"]
+
+
+def _apply_settings_to_config(synth_name, settings):
+	profile_speech_section = _base_profile_speech_section()
 	# The base profile has a section for a synth only once settings for it were saved.
 	if synth_name not in profile_speech_section:
 		profile_speech_section[synth_name] = {}
@@ -507,6 +526,21 @@ def _apply_settings_to_config(synth_name, settings):
 		config_section._cache.clear()
 
 
+def _apply_failure_message(preset, synth_name, voice_missing, synth_failed):
+	"""Tell the user why a preset could not be applied, so they know what to reinstall or re-save."""
+	if voice_missing:
+		voice = preset.get("voice_name") or preset.get("settings", {}).get("voice")
+		# Translators: Reported when a preset's voice is no longer installed. {voice} is the voice's name.
+		return _("The preset could not be applied: the voice {voice} is not available.").format(voice=voice)
+	if synth_failed:
+		# Translators: Reported when a preset's synthesizer is missing or fails to start.
+		# {synth} is the synthesizer's internal name, for example espeak.
+		return _("The preset could not be applied: the synthesizer {synth} could not be loaded.").format(
+			synth=synth_name,
+		)
+	return _("The preset could not be applied.")
+
+
 def apply_preset(preset):
 	synth_name = preset.get("synth")
 	settings = preset.get("settings", {})
@@ -515,29 +549,38 @@ def apply_preset(preset):
 		return False
 
 	log.info(f"Applying voice preset {preset.get('name', '<unnamed>')!r} for synth {synth_name!r}")
-	log.info(f"Voice preset stored settings: {settings!r}")
+	log.debug(f"Voice preset stored settings: {settings!r}")
 
 	original_synth = _get_synth()
 	original_name = original_synth.name if original_synth is not None else None
-	speech_section = config.conf["speech"]
-	profile_speech_section = config.conf.profiles[0]["speech"]
-	original_target_config = None
-	original_profile_target_config = None
+	# What every active profile, and the base profile, stored for each synth this attempt writes to.
 	previous_configs = {}
 	previous_profile_configs = {}
+	# Why the candidates were rejected, for the message to the user.
+	voice_missing = False
+	synth_failed = False
+
+	try:
+		speech_section = config.conf["speech"]
+		profile_speech_section = _base_profile_speech_section()
+	except Exception:
+		log.warning("Failed to apply voice preset: NVDA's speech configuration is not available", exc_info=True)
+		ui.message(_("The preset could not be applied."))
+		return False
+
+	def remember(name):
+		if name not in previous_configs:
+			previous_configs[name] = _snapshot_profile_values(speech_section, name)
+			previous_profile_configs[name] = _snapshot_section_value(profile_speech_section, name)
 
 	try:
 		if original_name:
-			original_target_config = _snapshot_section_value(speech_section, original_name)
-			original_profile_target_config = _snapshot_section_value(profile_speech_section, original_name)
-
+			remember(original_name)
 		current_synth = None
 		for candidate_synth_name in _preset_synth_candidates(synth_name, settings):
-			if candidate_synth_name not in previous_configs:
-				previous_configs[candidate_synth_name] = _snapshot_section_value(speech_section, candidate_synth_name)
-				previous_profile_configs[candidate_synth_name] = _snapshot_section_value(profile_speech_section, candidate_synth_name)
+			remember(candidate_synth_name)
 			target_settings = deepcopy(settings)
-			log.info(
+			log.debug(
 				f"Voice preset target settings written to config for synth {candidate_synth_name!r}: "
 				f"{target_settings!r}"
 			)
@@ -548,17 +591,20 @@ def apply_preset(preset):
 				if current_synth is None or current_synth.name != candidate_synth_name:
 					if not synthDriverHandler.setSynth(candidate_synth_name):
 						log.info("Voice preset synth candidate unavailable: %s", candidate_synth_name)
+						synth_failed = True
 						current_synth = None
 						continue
 					current_synth = _get_synth()
 					if current_synth is None or current_synth.name != candidate_synth_name:
 						log.info("Voice preset synth candidate did not activate: %s", candidate_synth_name)
+						synth_failed = True
 						current_synth = None
 						continue
 				else:
 					current_synth.loadSettings(onlyChanged=True)
 			except Exception:
 				log.info("Voice preset synth candidate failed while loading settings: %s", candidate_synth_name, exc_info=True)
+				synth_failed = True
 				current_synth = None
 				continue
 			if not _preset_voice_is_available(current_synth, target_settings):
@@ -567,6 +613,7 @@ def apply_preset(preset):
 					target_settings.get("voice"),
 					candidate_synth_name,
 				)
+				voice_missing = True
 				current_synth = None
 				continue
 			break
@@ -581,16 +628,18 @@ def apply_preset(preset):
 		)
 	except Exception:
 		log.warning("Failed to apply voice preset", exc_info=True)
-		for candidate_synth_name, snapshot in previous_configs.items():
-			_restore_speech_section_value(speech_section, candidate_synth_name, snapshot)
-			_restore_profile_section_value(
-				profile_speech_section,
-				candidate_synth_name,
-				previous_profile_configs.get(candidate_synth_name),
-			)
+		try:
+			for touched_synth_name, values in previous_configs.items():
+				_restore_profile_values(speech_section, touched_synth_name, values)
+				# The base profile again: if it had no speech section before this attempt, NVDA's view does not list it.
+				_restore_profile_section_value(
+					profile_speech_section,
+					touched_synth_name,
+					previous_profile_configs.get(touched_synth_name),
+				)
+		except Exception:
+			log.warning("Failed to restore the speech configuration after a failed voice preset", exc_info=True)
 		if original_name is not None:
-			_restore_speech_section_value(speech_section, original_name, original_target_config)
-			_restore_profile_section_value(profile_speech_section, original_name, original_profile_target_config)
 			rollback_synth = _get_synth()
 			if rollback_synth is None or rollback_synth.name != original_name:
 				synthDriverHandler.setSynth(original_name)
@@ -602,7 +651,7 @@ def apply_preset(preset):
 					rollback_synth.saveSettings()
 				except Exception:
 					log.warning("Failed to persist rolled-back synth state", exc_info=True)
-		ui.message(_("The preset could not be applied."))
+		ui.message(_apply_failure_message(preset, synth_name, voice_missing, synth_failed))
 		return False
 	return True
 
@@ -1062,9 +1111,17 @@ class GlobalPlugin(BaseGlobalPlugin):
 		global _active_plugin
 		if _active_plugin is self:
 			_active_plugin = None
-		terminate = getattr(super(), "terminate", None)
-		if terminate is not None:
-			terminate()
+		# The dialog belongs to this plugin instance. Left open, it would keep editing a store nobody reads.
+		# Clearing _dialog also cancels a dialog that is queued but not shown yet: see show_dialog.
+		dialog, self._dialog = self._dialog, None
+		# A destroyed wx window is false.
+		if dialog:
+			try:
+				if dialog.IsModal():
+					dialog.EndModal(wx.ID_CANCEL)
+			except Exception:
+				log.debugWarning("Voice Switcher could not close its dialog", exc_info=True)
+		super().terminate()
 
 	@scriptHandler.script(
 		description=_("Opens the voice preset manager."),
@@ -1091,9 +1148,12 @@ class GlobalPlugin(BaseGlobalPlugin):
 
 		def show_dialog():
 			try:
-				gui.displayDialogAsModal(dialog)
+				# The plugin may have been unloaded between the key press and this call.
+				if self._dialog is dialog:
+					gui.displayDialogAsModal(dialog)
 			finally:
-				self._dialog = None
+				if self._dialog is dialog:
+					self._dialog = None
 				dialog.Destroy()
 
 		self._dialog = dialog

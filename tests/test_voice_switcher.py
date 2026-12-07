@@ -21,10 +21,15 @@ class _Dialog(object):
         self.raised = 0
         self.list_focused = 0
 
+        self.ended = []
+        self.destroyed = False
+
     def IsShown(self): return self.shown
+    def IsModal(self): return self.shown
+    def EndModal(self, result): self.ended.append(result)
     def Raise(self): self.raised += 1
     def focusPresetList(self): self.list_focused += 1
-    def Destroy(self): self.shown = False
+    def Destroy(self): self.shown, self.destroyed = False, True
 
 
 class _SynthSection(object):
@@ -39,24 +44,46 @@ class _SynthSection(object):
 
 
 class _SpeechSection(object):
-    """Like config.conf["speech"]: a synth section only accepts a dict."""
+    """Like config.conf["speech"]: NVDA's aggregated view over the speech section of each active profile.
 
-    def __init__(self, synths):
-        self.synths = {name: _SynthSection(values) for name, values in synths.items()}
+    As in NVDA, a synth section only accepts a dict, a write goes to the most recently activated
+    profile, the view caches what it built, and nothing can be deleted through it.
+    """
+
+    def __init__(self, conf_profiles):
+        self._conf_profiles = conf_profiles
+        self._cache = {}
+
+    @property
+    def profiles(self):
+        return [profile.get("speech") for profile in self._conf_profiles]
 
     def __getitem__(self, name):
-        return self.synths[name]
+        if name not in self._cache:
+            stored = [section[name] for section in self.profiles if section is not None and name in section]
+            values = {}
+            for section_values in stored:
+                values.update(section_values)
+            self._cache[name] = _SynthSection(values) if stored else KeyError
+        if self._cache[name] is KeyError:
+            raise KeyError(name)
+        return self._cache[name]
 
     def __contains__(self, name):
-        return name in self.synths
+        try:
+            self[name]
+        except KeyError:
+            return False
+        return True
 
     def isSet(self, name):
-        return name in self.synths
+        return any(section is not None and name in section for section in self.profiles)
 
     def __setitem__(self, name, value):
         if not isinstance(value, dict):
             raise ValueError("Value must be a section")
-        self.synths[name] = _SynthSection(value)
+        self._conf_profiles[-1].setdefault("speech", {})[name] = dict(value)
+        self._cache.pop(name, None)
 
 
 class _Synth(object):
@@ -124,10 +151,11 @@ class _CallLater(object):
 def load_plugin(config_dir, conf=None, synths=None):
     class _Base(object):
         def __init__(self, *args, **kwargs): pass
+        def terminate(self): pass
 
     wx = types.SimpleNamespace(
         Dialog=_Base, Accessible=_Base, CallAfter=lambda fn, *args: fn(*args),
-        CallLater=_CallLater, NOT_FOUND=-1,
+        CallLater=_CallLater, NOT_FOUND=-1, ID_CANCEL=5101,
         WXK_DOWN=317, WXK_RETURN=13, WXK_NUMPAD_ENTER=370, WXK_F1=340, WXK_ESCAPE=27, WXK_F2=341, WXK_DELETE=127,
         Window=types.SimpleNamespace(FindFocus=lambda: _Focus.window),
         GetTopLevelParent=lambda window: getattr(window, "top", None),
@@ -249,19 +277,50 @@ class VoiceSwitcherTests(unittest.TestCase):
         dialog = self.press_again_while_open(focus_inside=True)
         self.assertEqual((dialog.raised, dialog.list_focused), (0, 0), "focus moved inside the dialog")
 
+    def test_unloading_the_plugin_closes_its_open_dialog(self):
+        def unload():
+            self.plugin.terminate()
+
+        with patch.object(self.module, "PresetManagerDialog", _Dialog):
+            self.plugin = self.module.GlobalPlugin()
+            self.during_modal.append(unload)
+            self.plugin.script_showPresetManager(None)
+        self.assertEqual(len(self.shown), 1)
+        self.assertEqual(self.shown[0].ended, [self.module.wx.ID_CANCEL], "the dialog stayed open after its plugin was unloaded")
+
+    def test_a_dialog_queued_before_the_plugin_was_unloaded_never_opens(self):
+        # wx runs the queued call after NVDA has reloaded its plugins.
+        queued = []
+        with (
+            patch.object(self.module, "PresetManagerDialog", _Dialog),
+            patch.object(self.module.wx, "CallAfter", lambda fn, *args: queued.append(fn)),
+        ):
+            plugin = self.module.GlobalPlugin()
+            plugin.script_showPresetManager(None)
+            dialog = plugin._dialog
+            plugin.terminate()
+            queued.pop()()
+        self.assertEqual(self.shown, [], "a dialog of the unloaded plugin opened")
+        self.assertTrue(dialog.destroyed, "the unopened dialog was left behind")
+
+    def test_unloading_the_plugin_without_a_dialog_is_quiet(self):
+        plugin = self.module.GlobalPlugin()
+        plugin.terminate()
+        self.assertIsNone(self.module._active_plugin)
+
 
 
 class _Conf(object):
-    def __init__(self, speech, base_profile):
-        self.speech = speech
+    def __init__(self, base_profile):
         self.profiles = [base_profile]
+        self.speech = _SpeechSection(self.profiles)
 
     def __getitem__(self, key):
         return {"speech": self.speech}[key]
 
 
 class ApplyPresetTests(unittest.TestCase):
-    AGNIESZKA = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\IVONA 2 Voice Agnieszka22"
+    AGNIESZKA = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\IVONA 2 Voice Agnieszka22"
 
     def setUp(self):
         translate = patch.object(builtins, "_", lambda text: text, create=True)
@@ -270,7 +329,7 @@ class ApplyPresetTests(unittest.TestCase):
         xtts = {"voice": "Poon1", "rate": 50}
         # NVDA's base profile only has a section for a synth once one of its settings was saved.
         self.base_profile = {"speech": {"maxlogicXTTSv2": dict(xtts)}}
-        self.conf = _Conf(_SpeechSection({"maxlogicXTTSv2": xtts}), self.base_profile)
+        self.conf = _Conf(self.base_profile)
         self.synths = _Synths(self.conf, {
             "maxlogicXTTSv2": ["Poon1"],
             "sapi5": ["Microsoft Zira"],
@@ -290,6 +349,52 @@ class ApplyPresetTests(unittest.TestCase):
         self.assertFalse(self.module.apply_preset(self.preset("A voice no synth has")))
         self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
         self.assertEqual(self.conf.speech["maxlogicXTTSv2"].dict(), {"voice": "Poon1", "rate": 50})
+        self.assertEqual(self.base_profile, {"speech": {"maxlogicXTTSv2": {"voice": "Poon1", "rate": 50}}})
+
+    def test_a_rejected_preset_for_the_active_synth_restores_its_settings(self):
+        preset = {"name": "Gone", "synth": "maxlogicXTTSv2", "settings": {"voice": "A removed voice", "rate": 10}}
+        self.assertFalse(self.module.apply_preset(preset))
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
+        self.assertEqual(self.base_profile, {"speech": {"maxlogicXTTSv2": {"voice": "Poon1", "rate": 50}}})
+
+    def spoken_when_applying(self, preset):
+        spoken = []
+        with patch.object(self.module.ui, "message", spoken.append):
+            self.assertFalse(self.module.apply_preset(preset))
+        return spoken
+
+    def test_a_missing_voice_is_named_in_the_failure_message(self):
+        preset = dict(self.preset("A voice no synth has"), voice_name="Agnieszka")
+        self.assertEqual(
+            self.spoken_when_applying(preset),
+            ["The preset could not be applied: the voice Agnieszka is not available."],
+        )
+
+    def test_a_missing_synthesizer_is_named_in_the_failure_message(self):
+        preset = {"name": "Old", "synth": "removedSynth", "settings": {"voice": "v1"}}
+        self.assertEqual(
+            self.spoken_when_applying(preset),
+            ["The preset could not be applied: the synthesizer removedSynth could not be loaded."],
+        )
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
+
+    def test_a_rejected_preset_leaves_nothing_in_an_active_named_profile(self):
+        # NVDA writes changed settings to the most recently activated profile, here one named "work".
+        work_profile = {"speech": {}}
+        self.conf.profiles.append(work_profile)
+        self.assertFalse(self.module.apply_preset(self.preset("A voice no synth has")))
+        self.assertEqual(work_profile, {"speech": {}}, "the failed attempt left settings in the named profile")
+        self.assertEqual(self.base_profile, {"speech": {"maxlogicXTTSv2": {"voice": "Poon1", "rate": 50}}})
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("maxlogicXTTSv2", "Poon1"))
+        self.assertNotIn("sapi5", self.conf.speech)
+        self.assertNotIn("sapi5_32", self.conf.speech)
+
+    def test_a_preset_loads_when_nvda_has_never_saved_speech_settings(self):
+        # A new NVDA configuration has no speech section in its base profile.
+        self.base_profile.clear()
+        self.assertTrue(self.module.apply_preset(self.preset("Microsoft Zira")))
+        self.assertEqual((self.synths.active.name, self.synths.active.voice), ("sapi5", "Microsoft Zira"))
+        self.assertEqual(self.base_profile["speech"]["sapi5"], {"voice": "Microsoft Zira", "rate": 80})
 
 
 def _row(name, voice="Zira", speed=50):
